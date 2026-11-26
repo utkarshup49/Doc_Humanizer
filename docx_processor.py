@@ -8,13 +8,16 @@ headings, captions, equations, links, the table of contents and references.
 
 from docx import Document
 
-MIN_WORDS = 25          # shorter paragraphs are skipped (titles, labels, one-liners)
+MIN_WORDS = 12          # shorter paragraphs are skipped (titles, labels, one-liners)
+MIN_TABLE_WORDS = 15    # table cells shorter than this are labels or numbers, so skipped
 MAX_BATCH_WORDS = 350   # words sent to the rewriter in one request
 MAX_BATCH_PARAGRAPHS = 3
 
 SKIP_STYLE_WORDS = ["heading", "title", "caption", "toc", "code", "quote"]
-SKIP_STARTS = ["figure", "fig.", "fig ", "table", "source:", "eq.", "equation"]
+SKIP_STARTS = ["figure", "fig.", "fig ", "table", "source:", "eq.", "equation", "keywords", "key words"]
 REFERENCE_HEADINGS = ["references", "reference", "bibliography", "works cited", "citations"]
+# Certificate, declaration etc. come before the abstract and must keep their official wording
+START_HEADINGS = ["abstract"]
 
 # XML parts that mean "do not touch this paragraph"
 UNSAFE_PARTS = [
@@ -42,16 +45,29 @@ def looks_like_code(text):
     return symbols > len(text) * 0.05
 
 
+def looks_like_data(text):
+    """Table cells full of numbers, formulas or symbols (specs, pseudocode) are not prose."""
+    digits = sum(c.isdigit() for c in text)
+    if digits > len(text) * 0.08:
+        return True
+    return any(symbol in text for symbol in "←→≥≤×∈∑πλ=")
+
+
 def is_reference_heading(paragraph):
     text = paragraph.text.strip().lower().rstrip(":")
     # also catches "7. References" or "Chapter 8 References"
     return any(text == h or text.endswith(" " + h) for h in REFERENCE_HEADINGS)
 
 
-def should_humanize(paragraph):
+def is_start_heading(paragraph):
+    text = paragraph.text.strip().lower().rstrip(":")
+    return len(text.split()) <= 3 and any(text.endswith(h) for h in START_HEADINGS)
+
+
+def should_humanize(paragraph, min_words=MIN_WORDS):
     text = paragraph.text.strip()
 
-    if len(text.split()) < MIN_WORDS:
+    if len(text.split()) < min_words:
         return False
 
     style_name = (paragraph.style.name or "").lower() if paragraph.style is not None else ""
@@ -67,6 +83,10 @@ def should_humanize(paragraph):
     if looks_like_code(text):
         return False
 
+    # Manual line breaks mean a formatted block (address, pseudocode, list in a cell)
+    if "\n" in text:
+        return False
+
     # Safety check: the visible text must come only from simple runs we can edit
     run_text = "".join(run.text for run in paragraph.runs)
     if run_text.strip() != text:
@@ -76,16 +96,42 @@ def should_humanize(paragraph):
 
 
 def find_paragraphs(doc):
-    """Return the list of body paragraphs that are safe to rewrite."""
-    targets = []
+    """
+    Return the paragraphs that are safe to rewrite, in document order.
+    Looks at normal paragraphs and at text inside table cells.
+    Skips everything before the Abstract (if the report has one) and after References.
+    """
+    has_abstract = any(is_start_heading(p) for p in doc.paragraphs)
+    started = not has_abstract
     in_references = False
-    for paragraph in doc.paragraphs:
+
+    targets = []
+    seen = set()  # merged table cells show up more than once
+
+    for block in doc.iter_inner_content():
+        if hasattr(block, "rows"):  # it is a table
+            if not started or in_references:
+                continue
+            for row in block.rows:
+                for cell in row.cells:
+                    for paragraph in cell.paragraphs:
+                        if paragraph._p in seen:
+                            continue
+                        seen.add(paragraph._p)
+                        if looks_like_data(paragraph.text):
+                            continue
+                        if should_humanize(paragraph, MIN_TABLE_WORDS):
+                            targets.append(paragraph)
+            continue
+
+        paragraph = block
+        if is_start_heading(paragraph):
+            started = True
         if is_reference_heading(paragraph):
             in_references = True
-        if in_references:
-            continue
-        if should_humanize(paragraph):
+        if started and not in_references and should_humanize(paragraph):
             targets.append(paragraph)
+
     return targets
 
 
