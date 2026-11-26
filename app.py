@@ -122,6 +122,11 @@ if "results" in st.session_state:
         f"Rewrote {summary['changed']} of {summary['selected']} text paragraphs "
         f"({summary['total_paragraphs']} paragraphs in the file in total)."
     )
+    if summary.get("failed_batches"):
+        st.warning(
+            f"{summary['failed_batches']} batch(es) could not reach Groq and kept their original text. "
+            "Upload the downloaded file again to rewrite just those parts."
+        )
     if summary["changed"] < summary["selected"]:
         st.caption("Paragraphs whose rewrite lost a number or citation were kept as the original.")
 

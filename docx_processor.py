@@ -187,9 +187,15 @@ def humanize_docx(input_path, output_path, rewrite_function, progress_callback=N
     batches = make_batches(targets)
 
     changed = 0
+    failed_batches = 0
     for i, batch in enumerate(batches, start=1):
         originals = [p.text.strip() for p in batch]
-        new_texts = rewrite_function(originals)
+        try:
+            new_texts = rewrite_function(originals)
+        except Exception:
+            # One bad batch must not throw away the whole document: keep its original text
+            new_texts = originals
+            failed_batches += 1
 
         for paragraph, original, new_text in zip(batch, originals, new_texts):
             if new_text and new_text != original:
@@ -206,4 +212,5 @@ def humanize_docx(input_path, output_path, rewrite_function, progress_callback=N
         "selected": len(targets),
         "changed": changed,
         "batches": len(batches),
+        "failed_batches": failed_batches,
     }
