@@ -45,6 +45,13 @@ with st.sidebar:
         help="Free key from console.groq.com -> API Keys",
     )
     model = st.text_input("Model", value=DEFAULT_MODEL, help="Any chat model listed in your Groq console")
+    passes = st.radio(
+        "Rewrite passes",
+        [1, 2],
+        index=1,
+        horizontal=True,
+        help="Pass 2 roughens the word choice. Lower AI score, but uses twice the free tokens.",
+    )
     st.caption("Tip: Word files keep formatting perfectly. PDFs work too, but the layout may shift a little.")
 
 # ---------- Upload ----------
@@ -77,7 +84,7 @@ if uploaded and st.button("Humanize", type="primary"):
         progress.progress(done / total, text=f"Rewriting batch {done} of {total}")
 
     def rewrite(paragraphs):
-        return humanize_batch(paragraphs, api_key, model)
+        return humanize_batch(paragraphs, api_key, model, passes)
 
     docx_output = os.path.join(work_dir, base_name + "_humanized.docx")
     try:
