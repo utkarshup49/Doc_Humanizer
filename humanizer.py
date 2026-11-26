@@ -15,23 +15,46 @@ import requests
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 
-SYSTEM_PROMPT = """You rewrite paragraphs from a student's academic report so they read like a real student wrote them by hand.
+JSON_RULE = """Reply with JSON only, in this format: {"paragraphs": ["first paragraph", "second paragraph"]}"""
 
-How to write:
-- Mix short sentences with longer ones. Do not make every sentence the same length.
-- Use plain, everyday academic words. Avoid words like: delve, crucial, pivotal, furthermore, moreover, additionally, comprehensive, robust, seamless, leverage, utilize, notably, landscape, realm, intricate, foster, underscore, paramount, in conclusion.
-- Do not start sentences with the same word again and again.
-- Sometimes start a sentence with "This", "It", "But", "So" or "Also" like a student would.
-- Prefer active voice ("we tested the model") over passive voice when it sounds natural.
-- No bullet points, no headings, no bold text, no em dashes.
-
-Strict rules:
-- Keep the exact meaning. Do not add new facts or remove facts.
+KEEP_RULES = """Strict rules:
+- Keep the exact meaning. Do not add or remove facts.
 - Keep every technical term, name, number, unit, formula and citation like [3] exactly as written.
 - Keep each paragraph roughly the same length as the original.
-- Rewrite every paragraph you are given, and return them in the same order.
+- Return every paragraph you are given, in the same order."""
 
-Reply with JSON only, in this format: {"paragraphs": ["first rewritten paragraph", "second rewritten paragraph"]}"""
+# Pass 1: rewrite in the voice of an actual engineering student
+SYSTEM_PROMPT = f"""You are a final-year engineering student in India rewriting your own project report in your own words. You understand the work well but you are not a polished writer.
+
+How you write:
+- Sentence lengths are uneven: a long sentence with a couple of commas, then a short one. Sometimes a very short one.
+- You explain things the way you would to a classmate: "we", "our", "this is because", "the idea is", "in simple terms", "what this means is".
+- Plain words. Never use: delve, crucial, pivotal, furthermore, moreover, additionally, comprehensive, robust, seamless, leverage, utilize, notably, landscape, realm, intricate, foster, underscore, paramount, ensure, facilitate, enhance, showcase, streamline, in conclusion, overall, it is worth noting.
+- Not every sentence needs a linking word. Sometimes ideas just follow each other.
+- Occasionally add a small concrete detail that is already implied by the text, or put a short aside in brackets.
+- No em dashes, no semicolons, no lists, no headings.
+
+Example
+Original: "The proposed framework leverages zero-knowledge proofs to ensure that sensitive credential information remains confidential while still enabling verifiers to validate specific claims. This approach significantly enhances privacy compared to traditional verification mechanisms."
+Rewritten: "Our framework uses zero-knowledge proofs so the verifier can check a specific claim without ever seeing the actual credential. That is the main point. With normal verification the whole document gets shared, and here only the answer to one question does, which is a big privacy gain."
+
+{KEEP_RULES}
+
+{JSON_RULE}"""
+
+# Pass 2 (optional): roughen the text so it is less predictable word by word
+SECOND_PASS_PROMPT = f"""You are editing paragraphs a student wrote so they sound less smooth and less predictable, the way real student writing is.
+
+Do these things:
+- Swap some common words for less common but correct ones a student might pick (for example "shows" -> "brings out", "uses" -> "relies on", "big" -> "sizeable").
+- Split one long sentence into two, or join two short ones with "and" or "but". Vary it from paragraph to paragraph.
+- Change the order of clauses in a sentence or two (put the "because" or "when" part first).
+- Leave about half of each paragraph exactly as it is.
+- No em dashes, no semicolons, no fancy vocabulary like delve, crucial, robust, leverage, seamless, notably.
+
+{KEEP_RULES}
+
+{JSON_RULE}"""
 
 
 def load_api_key():
@@ -49,7 +72,7 @@ def load_api_key():
     return ""
 
 
-def call_model(paragraphs, api_key, model=DEFAULT_MODEL):
+def call_model(paragraphs, api_key, model=DEFAULT_MODEL, system_prompt=SYSTEM_PROMPT):
     """Send a small batch of paragraphs to Groq and get the rewritten list back."""
     numbered = ""
     for i, text in enumerate(paragraphs, start=1):
@@ -58,10 +81,10 @@ def call_model(paragraphs, api_key, model=DEFAULT_MODEL):
     body = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Rewrite these {len(paragraphs)} paragraphs.\n\n{numbered}"},
         ],
-        "temperature": 0.9,
+        "temperature": 1.0,
         "response_format": {"type": "json_object"},
     }
     # gpt-oss models "think" before answering; keep thinking short to save free tokens
@@ -123,13 +146,10 @@ def is_safe_rewrite(original, rewritten):
     return 0.6 <= ratio <= 1.6
 
 
-def humanize_batch(paragraphs, api_key, model=DEFAULT_MODEL):
-    """
-    Rewrite a batch of paragraphs. Returns a list of the same length.
-    Any paragraph whose rewrite looks broken keeps its original text.
-    """
+def rewrite_once(paragraphs, api_key, model, system_prompt):
+    """One pass over a batch. Broken rewrites fall back to the input text."""
     try:
-        rewritten = call_model(paragraphs, api_key, model)
+        rewritten = call_model(paragraphs, api_key, model, system_prompt)
     except (ValueError, KeyError):
         rewritten = []  # model replied with broken JSON
 
@@ -138,7 +158,7 @@ def humanize_batch(paragraphs, api_key, model=DEFAULT_MODEL):
         rewritten = []
         for text in paragraphs:
             try:
-                single = call_model([text], api_key, model)
+                single = call_model([text], api_key, model, system_prompt)
                 rewritten.append(single[0] if single else "")
             except (ValueError, KeyError):
                 rewritten.append("")
@@ -147,3 +167,15 @@ def humanize_batch(paragraphs, api_key, model=DEFAULT_MODEL):
     for original, new in zip(paragraphs, rewritten):
         final.append(new if is_safe_rewrite(original, new) else original)
     return final
+
+
+def humanize_batch(paragraphs, api_key, model=DEFAULT_MODEL, passes=2):
+    """
+    Rewrite a batch of paragraphs. Returns a list of the same length.
+    Pass 1 rewrites in a student's voice, pass 2 roughens the word choice.
+    Any paragraph whose rewrite looks broken keeps the text from before that pass.
+    """
+    result = rewrite_once(paragraphs, api_key, model, SYSTEM_PROMPT)
+    if passes >= 2:
+        result = rewrite_once(result, api_key, model, SECOND_PASS_PROMPT)
+    return result
