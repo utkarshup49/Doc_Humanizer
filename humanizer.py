@@ -72,6 +72,41 @@ def load_api_key():
     return ""
 
 
+MIN_TOKENS_LEFT = 4000  # pause before the next call if fewer tokens than this are left this minute
+
+
+def parse_seconds(value):
+    """Groq sends wait times like "7.66s", "450ms" or "1m2.5s". Turn them into seconds."""
+    if not value:
+        return 0.0
+    if value.endswith("ms"):
+        return float(value[:-2]) / 1000
+    seconds = 0.0
+    if "m" in value:
+        minutes, value = value.split("m", 1)
+        seconds += float(minutes) * 60
+    if value.endswith("s"):
+        seconds += float(value[:-1])
+    return seconds
+
+
+def wait_if_near_limit(response):
+    """
+    Groq tells us how many tokens are left in the current minute.
+    If we are close to the free limit, wait for it to reset instead of
+    hitting the limit (which causes refused or dropped connections).
+    """
+    left = response.headers.get("x-ratelimit-remaining-tokens")
+    reset = response.headers.get("x-ratelimit-reset-tokens")
+    if left is None:
+        return
+    try:
+        if int(left) < MIN_TOKENS_LEFT:
+            time.sleep(min(parse_seconds(reset) + 1, 60))
+    except ValueError:
+        pass
+
+
 def call_model(paragraphs, api_key, model=DEFAULT_MODEL, system_prompt=SYSTEM_PROMPT):
     """Send a small batch of paragraphs to Groq and get the rewritten list back."""
     numbered = ""
@@ -112,6 +147,7 @@ def call_model(paragraphs, api_key, model=DEFAULT_MODEL, system_prompt=SYSTEM_PR
         if response.status_code != 200:
             raise RuntimeError(f"Groq error {response.status_code}: {response.text[:300]}")
 
+        wait_if_near_limit(response)
         content = response.json()["choices"][0]["message"]["content"]
         result = json.loads(content)["paragraphs"]
         return [clean_text(str(p)) for p in result]
