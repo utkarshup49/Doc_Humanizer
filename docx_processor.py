@@ -170,10 +170,28 @@ def replace_paragraph_text(paragraph, new_text):
     if not text_runs:
         return
 
-    # The first run keeps its formatting and gets all the new text
-    text_runs[0].text = new_text
-    for run in text_runs[1:]:
-        run.text = ""
+    # 1. Keep leading runs that the new text still starts with,
+    #    e.g. a list number "2." or a bold title "Make revocation verifier-enforced."
+    rest = new_text
+    kept = 0
+    for run in text_runs[:-1]:
+        piece = run.text.strip()
+        if piece and rest.lstrip().startswith(piece):
+            rest = rest.lstrip()[len(piece):]
+            kept += 1
+        else:
+            break
+
+    # 2. The rest goes into the run that held most of the old text, so the
+    #    paragraph keeps its normal body formatting (not a bold title's)
+    remaining = text_runs[kept:]
+    main_run = max(remaining, key=lambda run: len(run.text))
+    if kept > 0 and not rest.startswith(" "):
+        rest = " " + rest.lstrip()
+    if kept == 0:
+        rest = rest.strip()
+    for run in remaining:
+        run.text = rest if run is main_run else ""
 
 
 def humanize_docx(input_path, output_path, rewrite_function, progress_callback=None):
