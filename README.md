@@ -7,8 +7,11 @@ Uses Groq's **free** API.
 ## How it works
 
 1. A PDF is converted to Word first (`pdf2docx`).
-2. `docx_processor.py` picks only normal paragraphs (25+ words). It skips headings, captions, tables, equations, links, code and everything after "References".
+2. `docx_processor.py` picks normal paragraphs (12+ words) and prose inside table cells (15+ words). It skips the front matter before "Abstract" (certificate, declaration), headings, captions, equations, links, code, number-heavy table cells and everything after "References".
 3. Paragraphs go to Groq in small batches (up to 3 paragraphs or 350 words).
+   - Pass 1 rewrites them in an engineering student's voice.
+   - Pass 2 (optional) roughens the word choice and sentence order.
+   - AI typing habits like em dashes and non-breaking hyphens are cleaned out.
 4. If a rewrite drops a number or citation like `[3]`, or its length changes a lot, the original is kept.
 5. The new text goes back into the same paragraph with the same formatting. Pictures are never touched.
 6. Word is converted to PDF if you ask for it (LibreOffice).
