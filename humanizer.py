@@ -94,8 +94,13 @@ def call_model(paragraphs, api_key, model=DEFAULT_MODEL, system_prompt=SYSTEM_PR
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
     # Free tier allows only a few requests per minute, so wait and retry on 429
-    for attempt in range(6):
-        response = requests.post(GROQ_URL, headers=headers, json=body, timeout=120)
+    for attempt in range(8):
+        try:
+            response = requests.post(GROQ_URL, headers=headers, json=body, timeout=120)
+        except requests.exceptions.RequestException:
+            # Network dropped (e.g. "connection forcibly closed"): wait a bit longer each time
+            time.sleep(5 * (attempt + 1))
+            continue
 
         if response.status_code == 429:
             wait = float(response.headers.get("retry-after", 10))
@@ -111,7 +116,7 @@ def call_model(paragraphs, api_key, model=DEFAULT_MODEL, system_prompt=SYSTEM_PR
         result = json.loads(content)["paragraphs"]
         return [clean_text(str(p)) for p in result]
 
-    raise RuntimeError("Groq kept rate-limiting us. Try again in a minute.")
+    raise RuntimeError("Could not reach Groq after several tries (network or rate limit).")
 
 
 def clean_text(text):
