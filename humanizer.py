@@ -86,9 +86,24 @@ def call_model(paragraphs, api_key, model=DEFAULT_MODEL):
 
         content = response.json()["choices"][0]["message"]["content"]
         result = json.loads(content)["paragraphs"]
-        return [str(p).strip() for p in result]
+        return [clean_text(str(p)) for p in result]
 
     raise RuntimeError("Groq kept rate-limiting us. Try again in a minute.")
+
+
+def clean_text(text):
+    """
+    Remove typing habits of AI models that a student never types on a keyboard.
+    gpt-oss writes "non-breaking hyphens" (‑) and em dashes (—) a lot.
+    """
+    text = text.replace("‑", "-")          # non-breaking hyphen -> normal hyphen
+    text = text.replace(" ", " ")          # non-breaking space -> normal space
+    text = text.replace(" — ", ", ")       # " — " -> ", "
+    text = text.replace("—", ", ")         # "—" -> ", "
+    text = re.sub(r"\s+,", ",", text)
+    text = re.sub(r",\s*,", ",", text)
+    text = re.sub(r" {2,}", " ", text)
+    return text.strip()
 
 
 def important_tokens(text):
